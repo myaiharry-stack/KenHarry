@@ -1,9 +1,192 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>KenHarry</title>
-</head>
-<body>
-    <h1>Welcome to KenHarry</h1>
-</body>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f6f4">
+    <meta name="description" content="A simple, private money tracker for your income and expenses.">
+    <title>Money Tracker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#overview" aria-label="Money Tracker home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>money<span class="brand-light">tracker</span></span>
+      </a>
+      <nav class="top-nav" aria-label="Main navigation">
+        <a class="nav-link is-active" href="#overview">Overview</a>
+        <a class="nav-link" href="#transactions">Transactions</a>
+        <a class="nav-link" href="#reports">Reports</a>
+      </nav>
+      <div class="profile-chip" aria-label="Local account">
+        <span class="profile-avatar" aria-hidden="true">M</span>
+        <span class="profile-label">My wallet</span>
+      </div>
+    </header>
+
+    <main class="page-shell" id="overview">
+      <section class="page-heading" aria-labelledby="page-title">
+        <div>
+          <p class="eyebrow">PERSONAL FINANCE</p>
+          <h1 id="page-title">Your money, in focus.</h1>
+          <p class="page-subtitle">A clear picture of what comes in and what goes out.</p>
+        </div>
+        <div class="today-label"><span class="today-dot" aria-hidden="true"></span><span id="today-label"></span></div>
+      </section>
+
+      <section class="summary-grid" aria-label="Balance summary">
+        <article class="summary-card balance-card">
+          <div class="summary-topline">
+            <span class="summary-label">Current balance</span>
+            <span class="summary-icon balance-icon" aria-hidden="true">↗</span>
+          </div>
+          <p class="summary-value" id="current-balance">Rp0</p>
+          <p class="summary-footnote">Your income minus expenses</p>
+          <span class="balance-decoration" aria-hidden="true"></span>
+        </article>
+        <article class="summary-card income-card">
+          <div class="summary-topline">
+            <span class="summary-label">Total income</span>
+            <span class="summary-icon income-icon" aria-hidden="true">↓</span>
+          </div>
+          <p class="summary-value" id="total-income">Rp0</p>
+          <p class="summary-footnote">Money received so far</p>
+          <span class="summary-accent income-accent" aria-hidden="true"></span>
+        </article>
+        <article class="summary-card expense-card">
+          <div class="summary-topline">
+            <span class="summary-label">Total expenses</span>
+            <span class="summary-icon expense-icon" aria-hidden="true">↑</span>
+          </div>
+          <p class="summary-value" id="total-expenses">Rp0</p>
+          <p class="summary-footnote">Money spent so far</p>
+          <span class="summary-accent expense-accent" aria-hidden="true"></span>
+        </article>
+      </section>
+
+      <section class="entry-grid" aria-label="Add money or transaction">
+        <article class="panel transaction-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">KEEP IT UP TO DATE</p>
+              <h2>Add a transaction</h2>
+            </div>
+            <span class="heading-mark" aria-hidden="true">+</span>
+          </div>
+          <form id="transaction-form" class="form-grid">
+            <label class="field field-type">
+              <span>Type</span>
+              <select id="transaction-type" name="type" required>
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+            </label>
+            <label class="field field-description">
+              <span>Description</span>
+              <input id="description" name="description" type="text" maxlength="80" placeholder="e.g. Groceries" required>
+            </label>
+            <label class="field field-amount">
+              <span>Amount <small>IDR</small></span>
+              <div class="input-prefix"><span>Rp</span><input id="amount" name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></div>
+            </label>
+            <label class="field field-date">
+              <span>Date</span>
+              <input id="transaction-date" name="date" type="date" required>
+            </label>
+            <button class="button button-primary field-submit" type="submit">Add transaction <span aria-hidden="true">→</span></button>
+          </form>
+          <p class="form-message" id="transaction-message" aria-live="polite"></p>
+        </article>
+
+        <article class="panel topup-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">ADD FUNDS</p>
+              <h2>Quick top up</h2>
+            </div>
+            <span class="topup-symbol" aria-hidden="true">＋</span>
+          </div>
+          <p class="panel-description">Add money to your balance in one step.</p>
+          <form id="topup-form" class="topup-form">
+            <label class="field">
+              <span>Top-up amount <small>IDR</small></span>
+              <div class="input-prefix"><span>Rp</span><input id="topup-amount" name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></div>
+            </label>
+            <div class="quick-amounts" aria-label="Suggested amounts">
+              <button type="button" class="quick-amount" data-amount="50000">50k</button>
+              <button type="button" class="quick-amount" data-amount="100000">100k</button>
+              <button type="button" class="quick-amount" data-amount="250000">250k</button>
+            </div>
+            <button class="button button-topup" type="submit">Add to balance <span aria-hidden="true">↗</span></button>
+          </form>
+          <p class="form-message" id="topup-message" aria-live="polite"></p>
+        </article>
+      </section>
+
+      <section class="report-panel panel" id="reports" aria-labelledby="report-title">
+        <div class="report-title-block">
+          <p class="eyebrow">YOUR MONTH AT A GLANCE</p>
+          <h2 id="report-title">Monthly summary</h2>
+          <p class="report-month" id="report-month"></p>
+        </div>
+        <div class="report-stat report-income">
+          <span class="report-stat-label"><span class="legend-dot"></span>Income</span>
+          <strong id="monthly-income">Rp0</strong>
+        </div>
+        <div class="report-stat report-expense">
+          <span class="report-stat-label"><span class="legend-dot"></span>Expenses</span>
+          <strong id="monthly-expenses">Rp0</strong>
+        </div>
+        <div class="report-stat report-savings">
+          <span class="report-stat-label"><span class="legend-dot"></span>Net savings</span>
+          <strong id="monthly-savings">Rp0</strong>
+        </div>
+        <div class="report-bars" aria-label="Monthly income and expense comparison">
+          <div class="bar-row"><span>In</span><div class="bar-track"><span id="income-bar" class="bar-fill income-fill"></span></div></div>
+          <div class="bar-row"><span>Out</span><div class="bar-track"><span id="expense-bar" class="bar-fill expense-fill"></span></div></div>
+        </div>
+      </section>
+
+      <section class="history-section" id="transactions" aria-labelledby="history-title">
+        <div class="history-header">
+          <div>
+            <p class="eyebrow">YOUR ACTIVITY</p>
+            <h2 id="history-title">Recent transactions <span class="transaction-count" id="transaction-count">0</span></h2>
+          </div>
+          <div class="history-actions">
+            <label class="filter-control">
+              <span class="visually-hidden">Filter transactions</span>
+              <select id="transaction-filter" aria-label="Filter transactions">
+                <option value="all">All activity</option>
+                <option value="income">Income</option>
+                <option value="expense">Expenses</option>
+              </select>
+            </label>
+            <button class="button button-export" id="export-button" type="button"><span aria-hidden="true">↧</span> Export CSV</button>
+          </div>
+        </div>
+        <div class="table-shell">
+          <table>
+            <thead>
+              <tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col">Type</th><th scope="col" class="align-right">Amount</th><th scope="col" class="align-right">Running balance</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+            </thead>
+            <tbody id="transaction-list"></tbody>
+          </table>
+          <div class="empty-state" id="empty-state">
+            <span class="empty-icon" aria-hidden="true">↗</span>
+            <strong>No transactions yet</strong>
+            <span>Add income or an expense to start tracking your money.</span>
+          </div>
+        </div>
+        <p class="privacy-note"><span aria-hidden="true">◈</span> Your transactions are saved privately in this browser.</p>
+      </section>
+
+      <footer class="page-footer"><span>Money Tracker</span><span>Made for a clearer view of your money.</span></footer>
+    </main>
+  </body>
 </html>
