@@ -1,4 +1,5 @@
 const STORAGE_KEY = "money-tracker.transactions.v1";
+const VALID_TRANSACTION_TYPES = new Set(["income", "expense", "Solar", "Hotel", "Makan", "Toll"]);
 const AUTH_USERNAME = "admin";
 const AUTH_PASSWORD = "121215";
 const AUTH_SESSION_KEY = "money-tracker.authenticated";
@@ -65,7 +66,7 @@ function loadTransactions() {
     return saved.filter((item) =>
       item &&
       typeof item.id === "string" &&
-      (item.type === "income" || item.type === "expense") &&
+      VALID_TRANSACTION_TYPES.has(item.type) &&
       typeof item.description === "string" &&
       Number.isFinite(item.amount) &&
       item.amount > 0 &&
@@ -89,6 +90,10 @@ function saveTransactions(messageElement) {
 
 function formatCurrency(amount) {
   return currencyFormatter.format(amount).replace("IDR", "Rp");
+}
+
+function isIncomeType(type) {
+  return type === "income";
 }
 
 function getLocalDateString(date = new Date()) {
@@ -124,7 +129,7 @@ function getTransactionsWithBalances() {
   );
   let runningBalance = 0;
   const withBalances = chronological.map((transaction) => {
-    runningBalance += transaction.type === "income" ? transaction.amount : -transaction.amount;
+    runningBalance += isIncomeType(transaction.type) ? transaction.amount : -transaction.amount;
     return { ...transaction, runningBalance };
   });
   return withBalances.reverse();
@@ -132,8 +137,8 @@ function getTransactionsWithBalances() {
 
 // Refresh all summary values, the monthly report, and the filtered history table.
 function renderDashboard() {
-  const income = transactions.reduce((sum, item) => sum + (item.type === "income" ? item.amount : 0), 0);
-  const expenses = transactions.reduce((sum, item) => sum + (item.type === "expense" ? item.amount : 0), 0);
+  const income = transactions.reduce((sum, item) => sum + (isIncomeType(item.type) ? item.amount : 0), 0);
+  const expenses = transactions.reduce((sum, item) => sum + (!isIncomeType(item.type) ? item.amount : 0), 0);
   document.querySelector("#current-balance").textContent = formatCurrency(income - expenses);
   document.querySelector("#total-income").textContent = formatCurrency(income);
   document.querySelector("#total-expenses").textContent = formatCurrency(expenses);
@@ -145,8 +150,8 @@ function renderMonthlySummary() {
   const now = new Date();
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const monthTransactions = transactions.filter((item) => item.date.startsWith(monthKey));
-  const income = monthTransactions.reduce((sum, item) => sum + (item.type === "income" ? item.amount : 0), 0);
-  const expenses = monthTransactions.reduce((sum, item) => sum + (item.type === "expense" ? item.amount : 0), 0);
+  const income = monthTransactions.reduce((sum, item) => sum + (isIncomeType(item.type) ? item.amount : 0), 0);
+  const expenses = monthTransactions.reduce((sum, item) => sum + (!isIncomeType(item.type) ? item.amount : 0), 0);
   const maximum = Math.max(income, expenses, 1);
 
   document.querySelector("#report-month").textContent = new Intl.DateTimeFormat("en-ID", { month: "long", year: "numeric" }).format(now);
@@ -162,7 +167,9 @@ function renderMonthlySummary() {
 function renderHistory() {
   const selectedType = filterSelect.value;
   const allRows = getTransactionsWithBalances();
-  const visibleRows = selectedType === "all" ? allRows : allRows.filter((item) => item.type === selectedType);
+  const visibleRows = selectedType === "all" ? allRows : allRows.filter((item) =>
+    selectedType === "income" ? isIncomeType(item.type) : !isIncomeType(item.type)
+  );
   transactionList.replaceChildren();
   document.querySelector("#transaction-count").textContent = String(transactions.length);
   emptyState.hidden = visibleRows.length > 0;
@@ -181,12 +188,12 @@ function renderHistory() {
     const typeCell = document.createElement("td");
     const badge = document.createElement("span");
     badge.className = `type-badge type-${transaction.type}`;
-    badge.textContent = transaction.type === "income" ? "Income" : "Expense";
+    badge.textContent = transaction.type === "income" ? "Income" : transaction.type === "expense" ? "Expense" : transaction.type;
     typeCell.append(badge);
 
     const amountCell = document.createElement("td");
-    amountCell.className = `align-right amount-${transaction.type}`;
-    amountCell.textContent = `${transaction.type === "income" ? "+" : "−"}${formatCurrency(transaction.amount)}`;
+    amountCell.className = `align-right amount-${isIncomeType(transaction.type) ? "income" : "expense"}`;
+    amountCell.textContent = `${isIncomeType(transaction.type) ? "+" : "−"}${formatCurrency(transaction.amount)}`;
 
     const balanceCell = document.createElement("td");
     balanceCell.className = "align-right running-balance";
@@ -223,7 +230,7 @@ function exportCsv() {
   const rows = getTransactionsWithBalances();
   const csvRows = [
     ["Date", "Description", "Type", "Amount (IDR)", "Running Balance (IDR)"],
-    ...rows.map((item) => [item.date, item.description, item.type, item.type === "income" ? item.amount : -item.amount, item.runningBalance]),
+    ...rows.map((item) => [item.date, item.description, item.type, isIncomeType(item.type) ? item.amount : -item.amount, item.runningBalance]),
   ];
   const csv = `\uFEFF${csvRows.map((row) => row.map(toCsvCell).join(",")).join("\r\n")}`;
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
