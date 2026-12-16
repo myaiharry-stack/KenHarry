@@ -8,6 +8,36 @@ create table if not exists public.transactions (
   created_at timestamptz not null default now()
 );
 
+alter table public.transactions
+  add column if not exists km_awal numeric(14, 2),
+  add column if not exists km_akhir numeric(14, 2),
+  add column if not exists harga_per_liter_solar numeric(12, 2),
+  add column if not exists solar_trip_required boolean;
+
+update public.transactions
+set solar_trip_required = false
+where solar_trip_required is null;
+
+alter table public.transactions
+  alter column solar_trip_required set default true,
+  alter column solar_trip_required set not null;
+
+alter table public.transactions
+  drop constraint if exists transactions_solar_trip_details_check;
+alter table public.transactions
+  add constraint transactions_solar_trip_details_check
+  check (
+    type <> 'Solar'
+    or not solar_trip_required
+    or (
+      km_awal is not null
+      and km_akhir is not null
+      and km_akhir >= km_awal
+      and harga_per_liter_solar is not null
+      and harga_per_liter_solar > 0
+    )
+  ) not valid;
+
 create index if not exists transactions_transaction_date_idx
   on public.transactions (transaction_date desc, created_at desc);
 
@@ -35,3 +65,136 @@ drop policy if exists "Creators can delete their transactions" on public.transac
 create policy "Creators can delete their transactions"
   on public.transactions for delete to authenticated
   using (created_by = (select auth.uid()));
+
+create table if not exists public.vehicle_trips (
+  id uuid primary key default gen_random_uuid(),
+  transaction_id uuid references public.transactions(id) on delete cascade,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  tanggal date not null,
+  km_awal numeric(14, 2) not null check (km_awal >= 0),
+  km_akhir numeric(14, 2) not null check (km_akhir >= km_awal),
+  jarak_tempuh numeric(14, 2) generated always as (km_akhir - km_awal) stored,
+  amount_solar numeric(14, 2) not null check (amount_solar > 0),
+  harga_per_liter numeric(12, 2) not null check (harga_per_liter > 0),
+  total_liter numeric(14, 4) generated always as (amount_solar / nullif(harga_per_liter, 0)) stored,
+  km_per_liter numeric(14, 4) generated always as (
+    (km_akhir - km_awal) / nullif(amount_solar / nullif(harga_per_liter, 0), 0)
+  ) stored,
+  created_at timestamptz not null default now()
+);
+
+alter table public.vehicle_trips
+  add column if not exists transaction_id uuid references public.transactions(id) on delete cascade;
+alter table public.vehicle_trips
+  drop constraint if exists vehicle_trips_check;
+alter table public.vehicle_trips
+  drop constraint if exists vehicle_trips_km_akhir_check;
+alter table public.vehicle_trips
+  add constraint vehicle_trips_km_akhir_check check (km_akhir >= km_awal) not valid;
+create unique index if not exists vehicle_trips_transaction_id_idx
+  on public.vehicle_trips (transaction_id);
+
+create index if not exists vehicle_trips_tanggal_idx
+  on public.vehicle_trips (tanggal desc, created_at desc);
+
+alter table public.vehicle_trips enable row level security;
+grant select, insert, update, delete on public.vehicle_trips to authenticated;
+
+drop policy if exists "Signed-in users can read shared vehicle trips" on public.vehicle_trips;
+create policy "Signed-in users can read shared vehicle trips"
+  on public.vehicle_trips for select to authenticated
+  using (true);
+
+drop policy if exists "Users can add their own vehicle trips" on public.vehicle_trips;
+create policy "Users can add their own vehicle trips"
+  on public.vehicle_trips for insert to authenticated
+  with check (created_by = (select auth.uid()));
+
+drop policy if exists "Creators can update their vehicle trips" on public.vehicle_trips;
+create policy "Creators can update their vehicle trips"
+  on public.vehicle_trips for update to authenticated
+  using (created_by = (select auth.uid()))
+  with check (created_by = (select auth.uid()));
+
+drop policy if exists "Creators can delete their vehicle trips" on public.vehicle_trips;
+create policy "Creators can delete their vehicle trips"
+  on public.vehicle_trips for delete to authenticated
+  using (created_by = (select auth.uid()));
+
+create or replace function public.sync_solar_transaction_to_vehicle_trip()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    delete from public.vehicle_trips where transaction_id = old.id;
+    return old;
+  end if;
+
+  if new.type = 'Solar'
+    and new.km_awal is not null
+    and new.km_akhir is not null
+    and new.harga_per_liter_solar is not null then
+    insert into public.vehicle_trips (
+      transaction_id,
+      created_by,
+      tanggal,
+      km_awal,
+      km_akhir,
+      amount_solar,
+      harga_per_liter
+    ) values (
+      new.id,
+      new.created_by,
+      new.transaction_date,
+      new.km_awal,
+      new.km_akhir,
+      new.amount,
+      new.harga_per_liter_solar
+    )
+    on conflict (transaction_id) do update set
+      created_by = excluded.created_by,
+      tanggal = excluded.tanggal,
+      km_awal = excluded.km_awal,
+      km_akhir = excluded.km_akhir,
+      amount_solar = excluded.amount_solar,
+      harga_per_liter = excluded.harga_per_liter;
+  else
+    delete from public.vehicle_trips where transaction_id = new.id;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists sync_solar_transaction_to_vehicle_trip on public.transactions;
+create trigger sync_solar_transaction_to_vehicle_trip
+  after insert or update or delete on public.transactions
+  for each row execute function public.sync_solar_transaction_to_vehicle_trip();
+
+create table if not exists public.vehicle_settings (
+  id text primary key default 'default' check (id = 'default'),
+  harga_per_liter numeric(12, 2) not null check (harga_per_liter > 0),
+  updated_by uuid not null references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.vehicle_settings enable row level security;
+grant select, insert, update on public.vehicle_settings to authenticated;
+
+drop policy if exists "Signed-in users can read vehicle settings" on public.vehicle_settings;
+create policy "Signed-in users can read vehicle settings"
+  on public.vehicle_settings for select to authenticated
+  using (true);
+
+drop policy if exists "Signed-in users can set shared fuel price" on public.vehicle_settings;
+create policy "Signed-in users can set shared fuel price"
+  on public.vehicle_settings for insert to authenticated
+  with check (updated_by = (select auth.uid()));
+
+drop policy if exists "Signed-in users can update shared fuel price" on public.vehicle_settings;
+create policy "Signed-in users can update shared fuel price"
+  on public.vehicle_settings for update to authenticated
+  using (true)
+  with check (updated_by = (select auth.uid()));

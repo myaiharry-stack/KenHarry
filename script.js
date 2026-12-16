@@ -1,5 +1,14 @@
 const STORAGE_KEY = "money-tracker.transactions.v1";
 const VALID_TRANSACTION_TYPES = new Set(["income", "expense", "Solar", "Hotel", "Makan", "Toll"]);
+const DEFAULT_FUEL_PRICE = 6800;
+const ALLOCATION_TYPES = [
+  { type: "income", label: "Income" },
+  { type: "expense", label: "Expense" },
+  { type: "Solar", label: "Solar" },
+  { type: "Hotel", label: "Hotel" },
+  { type: "Makan", label: "Makan" },
+  { type: "Toll", label: "Toll" },
+];
 const supabaseConfig = window.MONEY_TRACKER_SUPABASE_CONFIG;
 const supabaseClient = window.supabase?.createClient &&
   supabaseConfig?.url &&
@@ -15,6 +24,10 @@ const currencyFormatter = new Intl.NumberFormat("id-ID", {
 });
 
 const transactionForm = document.querySelector("#transaction-form");
+const transactionTypeSelect = document.querySelector("#transaction-type");
+const solarTripFields = document.querySelector("#solar-trip-fields");
+const solarKmCurrentInput = document.querySelector("#solar-km-current");
+const solarPriceDisplay = document.querySelector("#solar-price-display");
 const transactionHeading = document.querySelector("#transaction-heading");
 const transactionSubmit = document.querySelector("#transaction-submit");
 const cancelEditButton = document.querySelector("#cancel-edit");
@@ -32,6 +45,8 @@ const receiptFileName = document.querySelector("#receipt-file-name");
 const receiptStatus = document.querySelector("#receipt-status");
 const scanReceiptButton = document.querySelector("#scan-receipt");
 let transactions = [];
+let vehicleTrips = [];
+let currentFuelPrice = DEFAULT_FUEL_PRICE;
 let editingTransactionId = null;
 let currentUser = null;
 let loadedUserId = null;
@@ -79,6 +94,20 @@ function getAuthErrorMessage(error) {
   return `Login gagal${error.status ? ` (${error.status})` : ""}: ${message || "periksa konfigurasi dan akun Supabase."}`;
 }
 
+function getTransactionSaveErrorMessage(error) {
+  const message = String(error.message || "");
+  if (/schema cache|could not find the .*column|could not find the table/i.test(message)) {
+    return "Skema Supabase belum diperbarui. Jalankan ulang supabase/schema.sql di SQL Editor, lalu reload schema.";
+  }
+  if (error.code === "42501") {
+    return "Supabase menolak akses. Periksa RLS policy untuk transaksi dan pengguna yang sedang login.";
+  }
+  if (error.code === "23514") {
+    return `Data ditolak constraint database: ${message}. Jalankan ulang supabase/schema.sql terbaru agar KM Saat Ini boleh menjadi baseline.`;
+  }
+  return `Transaksi gagal disimpan${error.code ? ` (${error.code})` : ""}: ${message || "periksa skema dan akses Supabase."}`;
+}
+
 document.querySelector("#logout-button").addEventListener("click", async () => {
   if (!supabaseClient) return;
   const { error } = await supabaseClient.auth.signOut();
@@ -92,9 +121,14 @@ async function applyAuthSession(session) {
     currentUser = null;
     loadedUserId = null;
     transactions = [];
+    vehicleTrips = [];
+    currentFuelPrice = DEFAULT_FUEL_PRICE;
     document.body.classList.remove("is-authenticated");
+    solarPriceDisplay.textContent = `${formatCurrency(DEFAULT_FUEL_PRICE)} / L`;
+    document.querySelector("#fuel-price-setting").value = formatIdInput(DEFAULT_FUEL_PRICE);
     loginForm.reset();
     renderDashboard();
+    renderVehicleDashboard();
     return;
   }
 
@@ -106,7 +140,12 @@ async function applyAuthSession(session) {
 
   if (loadedUserId !== currentUser.id) {
     loadedUserId = currentUser.id;
+    currentFuelPrice = DEFAULT_FUEL_PRICE;
+    document.querySelector("#fuel-price-setting").value = formatIdInput(DEFAULT_FUEL_PRICE);
+    solarPriceDisplay.textContent = `${formatCurrency(DEFAULT_FUEL_PRICE)} / L`;
+    updateSolarTripFields();
     await loadSharedTransactions();
+    await Promise.all([loadSharedVehicleTrips(), loadFuelSettings()]);
   }
 }
 
@@ -151,7 +190,7 @@ async function loadSharedTransactions() {
   showMessage(transactionMessage, "Loading shared transactions...");
   const { data, error } = await supabaseClient
     .from("transactions")
-    .select("id, created_by, description, type, amount, transaction_date, created_at")
+    .select("id, created_by, description, type, amount, transaction_date, km_awal, km_akhir, harga_per_liter_solar, created_at")
     .order("transaction_date", { ascending: false })
     .order("created_at", { ascending: false });
 
@@ -170,11 +209,12 @@ async function loadSharedTransactions() {
         type: item.type,
         amount: parseAmount(item.amount),
         transaction_date: item.date,
+        solar_trip_required: item.type !== "Solar",
       }));
       const { data: imported, error: importError } = await supabaseClient
         .from("transactions")
         .insert(importedRows)
-        .select("id, created_by, description, type, amount, transaction_date, created_at");
+        .select("id, created_by, description, type, amount, transaction_date, km_awal, km_akhir, harga_per_liter_solar, created_at");
 
       if (importError) {
         showMessage(transactionMessage, "Could not import browser transactions. Check your Supabase permissions.", true);
@@ -192,10 +232,60 @@ async function loadSharedTransactions() {
     type: item.type,
     amount: Number(item.amount),
     date: item.transaction_date,
+    kmAwal: item.km_awal == null ? null : Number(item.km_awal),
+    kmAkhir: item.km_akhir == null ? null : Number(item.km_akhir),
+    hargaPerLiterSolar: item.harga_per_liter_solar == null ? null : Number(item.harga_per_liter_solar),
     createdAt: Date.parse(item.created_at),
   }));
   renderDashboard();
   showMessage(transactionMessage, "Shared data is up to date.");
+}
+
+async function loadSharedVehicleTrips() {
+  const { data, error } = await supabaseClient
+    .from("vehicle_trips")
+    .select("id, transaction_id, created_by, tanggal, km_awal, km_akhir, jarak_tempuh, amount_solar, harga_per_liter, total_liter, km_per_liter, created_at")
+    .order("tanggal", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    showMessage(document.querySelector("#journey-message"), "Could not load journeys. Run the vehicle schema and check its policies.", true);
+    return;
+  }
+
+  vehicleTrips = data.map((trip) => ({
+    id: trip.id,
+    transactionId: trip.transaction_id,
+    createdBy: trip.created_by,
+    tanggal: trip.tanggal,
+    kmAwal: Number(trip.km_awal),
+    kmAkhir: Number(trip.km_akhir),
+    jarakTempuh: Number(trip.jarak_tempuh),
+    amountSolar: Number(trip.amount_solar),
+    hargaPerLiter: Number(trip.harga_per_liter),
+    totalLiter: Number(trip.total_liter),
+    kmPerLiter: Number(trip.km_per_liter),
+    createdAt: trip.created_at,
+  }));
+  renderVehicleDashboard();
+}
+
+async function loadFuelSettings() {
+  const { data, error } = await supabaseClient
+    .from("vehicle_settings")
+    .select("harga_per_liter")
+    .eq("id", "default")
+    .maybeSingle();
+
+  if (error) {
+    showMessage(document.querySelector("#fuel-setting-message"), "Could not load shared settings. Run the vehicle schema.", true);
+    return;
+  }
+
+  currentFuelPrice = data ? Number(data.harga_per_liter) : DEFAULT_FUEL_PRICE;
+  document.querySelector("#fuel-price-setting").value = formatIdInput(currentFuelPrice);
+  solarPriceDisplay.textContent = `${formatCurrency(currentFuelPrice)} / L`;
+  updateJourneyPreview();
 }
 
 function formatCurrency(amount) {
@@ -210,6 +300,99 @@ function parseAmount(value) {
   if (!Number.isSafeInteger(cents) || Math.abs(amount - cents / 100) > 1e-9) return null;
   return cents / 100;
 }
+
+function parseIdNumber(value) {
+  const normalized = String(value).replace(/\./g, "").replace(",", ".").trim();
+  if (!normalized) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const cents = Math.round(amount * 100);
+  if (!Number.isSafeInteger(cents) || Math.abs(amount - cents / 100) > 1e-9) return null;
+  return cents / 100;
+}
+
+function formatIdInput(value) {
+  const normalized = String(value).replace(/\./g, "").replace(/[^\d,]/g, "");
+  if (!normalized) return "";
+  const [whole, ...fractionParts] = normalized.split(",");
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const fraction = fractionParts.join("").slice(0, 2);
+  return fractionParts.length ? `${groupedWhole},${fraction}` : groupedWhole;
+}
+
+function formatIdNumber(value, maximumFractionDigits = 2) {
+  return new Intl.NumberFormat("id-ID", { maximumFractionDigits }).format(value);
+}
+
+function calculateJourney(kmAwal, kmAkhir, amountSolar, hargaPerLiter) {
+  if (!(kmAkhir >= kmAwal) || !(amountSolar > 0) || !(hargaPerLiter > 0)) return null;
+  const jarakTempuh = kmAkhir - kmAwal;
+  const totalLiter = amountSolar / hargaPerLiter;
+  return { jarakTempuh, totalLiter, kmPerLiter: jarakTempuh / totalLiter };
+}
+
+function getPreviousSolarOdometer(excludingTransactionId = null) {
+  const previousTrips = vehicleTrips.filter((trip) => trip.transactionId !== excludingTransactionId);
+  if (previousTrips.length === 0) return null;
+  return Math.max(...previousTrips.map((trip) => trip.kmAkhir));
+}
+
+function updateJourneyPreview() {
+  const kmAkhir = parseIdNumber(solarKmCurrentInput.value);
+  const amountSolar = parseAmount(document.querySelector("#amount").value);
+  const transaction = transactions.find((item) => item.id === editingTransactionId);
+  const previousOdometer = getPreviousSolarOdometer(editingTransactionId);
+  const kmAwal = previousOdometer ?? kmAkhir;
+  const fuelPrice = transaction?.type === "Solar" && transaction.hargaPerLiterSolar > 0
+    ? transaction.hargaPerLiterSolar
+    : currentFuelPrice;
+  const result = kmAwal !== null && kmAkhir !== null && amountSolar !== null && kmAkhir >= kmAwal
+    ? calculateJourney(kmAwal, kmAkhir, amountSolar, fuelPrice)
+    : null;
+
+  document.querySelector("#journey-preview-distance").textContent = `${formatIdNumber(result?.jarakTempuh || 0)} km`;
+  document.querySelector("#journey-preview-liters").textContent = `${formatIdNumber(result?.totalLiter || 0)} L`;
+  document.querySelector("#journey-preview-efficiency").textContent = `${formatIdNumber(result?.kmPerLiter || 0)} km/L`;
+}
+
+function updateSolarTripFields() {
+  const isSolar = transactionTypeSelect.value === "Solar";
+  solarTripFields.hidden = !isSolar;
+  solarKmCurrentInput.required = isSolar;
+
+  const transaction = transactions.find((item) => item.id === editingTransactionId);
+  const fuelPrice = transaction?.type === "Solar" && transaction.hargaPerLiterSolar > 0
+    ? transaction.hargaPerLiterSolar
+    : currentFuelPrice;
+  solarPriceDisplay.textContent = `${formatCurrency(fuelPrice)} / L`;
+  updateJourneyPreview();
+}
+
+function applyIdNumberMask(input) {
+  const cursor = input.selectionStart ?? input.value.length;
+  const beforeCursor = input.value.slice(0, cursor);
+  const digitsBeforeCursor = (beforeCursor.match(/\d/g) || []).length;
+  const decimalBeforeCursor = beforeCursor.includes(",");
+  const formatted = formatIdInput(input.value);
+  input.value = formatted;
+
+  let nextCursor = 0;
+  let countedDigits = 0;
+  while (nextCursor < formatted.length && countedDigits < digitsBeforeCursor) {
+    if (/\d/.test(formatted[nextCursor])) countedDigits += 1;
+    nextCursor += 1;
+  }
+  const decimalIndex = formatted.indexOf(",");
+  if (decimalBeforeCursor && decimalIndex >= 0) nextCursor = Math.max(nextCursor, decimalIndex + 1);
+  input.setSelectionRange(nextCursor, nextCursor);
+  updateJourneyPreview();
+}
+
+document.querySelectorAll(".id-number-mask").forEach((input) => {
+  input.addEventListener("input", () => applyIdNumberMask(input));
+});
+document.querySelector("#amount").addEventListener("input", updateJourneyPreview);
+transactionTypeSelect.addEventListener("change", updateSolarTripFields);
 
 function formatAmountInputValue(value) {
   const normalized = String(value).replace(/,/g, "").replace(/[^\d.]/g, "");
@@ -374,8 +557,52 @@ function renderDashboard() {
   document.querySelector("#current-balance").textContent = formatCurrency(income - expenses);
   document.querySelector("#total-income").textContent = formatCurrency(income);
   document.querySelector("#total-expenses").textContent = formatCurrency(expenses);
+  renderAllocation();
   renderMonthlySummary();
   renderHistory();
+}
+
+function renderAllocation() {
+  const totalsByType = new Map(ALLOCATION_TYPES.map(({ type }) => [type, 0]));
+  for (const transaction of transactions) {
+    totalsByType.set(transaction.type, (totalsByType.get(transaction.type) || 0) + transaction.amount);
+  }
+
+  const totalIncome = totalsByType.get("income") || 0;
+  document.querySelector("#allocation-total").textContent = formatCurrency(totalIncome);
+  const list = document.querySelector("#allocation-list");
+  list.replaceChildren();
+
+  for (const { type, label } of ALLOCATION_TYPES) {
+    const amount = totalsByType.get(type) || 0;
+    const percentage = totalIncome > 0 ? (amount / totalIncome) * 100 : 0;
+    const row = document.createElement("div");
+    row.className = "allocation-row";
+    row.dataset.type = type;
+
+    const name = document.createElement("span");
+    name.className = "allocation-name";
+    name.textContent = label;
+
+    const total = document.createElement("strong");
+    total.className = "allocation-amount";
+    total.textContent = formatCurrency(amount);
+
+    const percent = document.createElement("span");
+    percent.className = "allocation-percent";
+    percent.textContent = `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(percentage)}%`;
+
+    const track = document.createElement("div");
+    track.className = "allocation-track";
+    track.setAttribute("aria-hidden", "true");
+    const fill = document.createElement("span");
+    fill.className = "allocation-fill";
+    fill.style.width = `${percentage}%`;
+    track.append(fill);
+
+    row.append(name, total, percent, track);
+    list.append(row);
+  }
 }
 
 function renderMonthlySummary() {
@@ -394,6 +621,45 @@ function renderMonthlySummary() {
   savingsElement.classList.toggle("is-negative", income < expenses);
   document.querySelector("#income-bar").style.width = `${(income / maximum) * 100}%`;
   document.querySelector("#expense-bar").style.width = `${(expenses / maximum) * 100}%`;
+}
+
+function renderVehicleDashboard() {
+  const totalDistance = vehicleTrips.reduce((sum, trip) => sum + trip.jarakTempuh, 0);
+  const totalSpend = vehicleTrips.reduce((sum, trip) => sum + trip.amountSolar, 0);
+  const totalLiters = vehicleTrips.reduce((sum, trip) => sum + trip.totalLiter, 0);
+  const intervalLiters = vehicleTrips.reduce((sum, trip) => sum + (trip.jarakTempuh > 0 ? trip.totalLiter : 0), 0);
+  const averageEfficiency = intervalLiters > 0 ? totalDistance / intervalLiters : 0;
+
+  document.querySelector("#trip-total-distance").textContent = `${formatIdNumber(totalDistance)} km`;
+  document.querySelector("#trip-total-spend").textContent = formatCurrency(totalSpend);
+  document.querySelector("#trip-total-liters").textContent = `${formatIdNumber(totalLiters)} L`;
+  document.querySelector("#trip-average-efficiency").textContent = `${formatIdNumber(averageEfficiency)} km/L`;
+  document.querySelector("#journey-count").textContent = String(vehicleTrips.length);
+
+  const list = document.querySelector("#journey-list");
+  list.replaceChildren();
+  document.querySelector("#journey-empty").hidden = vehicleTrips.length > 0;
+
+  for (const trip of vehicleTrips) {
+    const row = document.createElement("tr");
+    const values = [
+      formatDate(trip.tanggal),
+      formatIdNumber(trip.kmAwal),
+      formatIdNumber(trip.kmAkhir),
+      `${formatIdNumber(trip.jarakTempuh)} km`,
+      formatCurrency(trip.amountSolar),
+      formatCurrency(trip.hargaPerLiter),
+      `${formatIdNumber(trip.totalLiter)} L`,
+      trip.jarakTempuh > 0 ? `${formatIdNumber(trip.kmPerLiter)} km/L` : "—",
+    ];
+    values.forEach((value, index) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      if (index > 0) cell.className = "align-right";
+      row.append(cell);
+    });
+    list.append(row);
+  }
 }
 
 function renderHistory() {
@@ -468,13 +734,14 @@ function editTransaction(id) {
   transactionForm.elements.description.value = transaction.description;
   transactionForm.elements.amount.value = formatAmountInputValue(transaction.amount.toFixed(2));
   transactionForm.elements.date.value = transaction.date;
+  solarKmCurrentInput.value = transaction.kmAkhir == null ? "" : formatIdInput(transaction.kmAkhir);
   transactionHeading.textContent = "Edit transaction";
   transactionSubmit.innerHTML = 'Save changes <span aria-hidden="true">→</span>';
   cancelEditButton.hidden = false;
+  updateSolarTripFields();
   transactionForm.scrollIntoView({ behavior: "smooth", block: "center" });
   transactionForm.elements.description.focus();
 }
-
 function resetTransactionEditor() {
   editingTransactionId = null;
   transactionForm.reset();
@@ -482,6 +749,7 @@ function resetTransactionEditor() {
   transactionSubmit.innerHTML = 'Add transaction <span aria-hidden="true">→</span>';
   cancelEditButton.hidden = true;
   document.querySelector("#transaction-date").value = getLocalDateString();
+  updateSolarTripFields();
   showMessage(document.querySelector("#transaction-message"), "");
 }
 
@@ -497,7 +765,7 @@ async function deleteTransaction(id) {
     return;
   }
   if (editingTransactionId === id) resetTransactionEditor();
-  await loadSharedTransactions();
+  await Promise.all([loadSharedTransactions(), loadSharedVehicleTrips()]);
 }
 
 // Turn every ledger entry into a correctly escaped CSV cell for spreadsheet imports.
@@ -523,6 +791,53 @@ function exportCsv() {
   URL.revokeObjectURL(url);
 }
 
+document.querySelector("#fuel-settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const price = parseIdNumber(document.querySelector("#fuel-price-setting").value);
+  if (price === null || price <= 0) {
+    showMessage(document.querySelector("#fuel-setting-message"), "Fuel price must be greater than 0.", true);
+    return;
+  }
+
+  const { error } = await supabaseClient.from("vehicle_settings").upsert({
+    id: "default",
+    harga_per_liter: price,
+    updated_by: currentUser.id,
+  });
+  if (error) {
+    showMessage(document.querySelector("#fuel-setting-message"), `Could not save fuel price: ${error.message}`, true);
+    return;
+  }
+
+  currentFuelPrice = price;
+  solarPriceDisplay.textContent = `${formatCurrency(currentFuelPrice)} / L`;
+  updateSolarTripFields();
+  updateJourneyPreview();
+  showMessage(document.querySelector("#fuel-setting-message"), "Shared fuel price saved.");
+});
+
+document.querySelector("#export-trips-button").addEventListener("click", () => {
+  if (!window.XLSX) {
+    showMessage(document.querySelector("#journey-message"), "Excel export is unavailable. Check your internet connection and reload.", true);
+    return;
+  }
+
+  const rows = vehicleTrips.map((trip) => ({
+    Tanggal: trip.tanggal,
+    "KM Sebelumnya": trip.kmAwal,
+    "KM Saat Ini": trip.kmAkhir,
+    "Jarak Tempuh (KM)": trip.jarakTempuh,
+    "Amount Solar (Rp)": trip.amountSolar,
+    "Harga per Liter (Rp)": trip.hargaPerLiter,
+    "Total Liter": trip.totalLiter,
+    "Konsumsi (KM/L)": trip.kmPerLiter,
+  }));
+  const workbook = window.XLSX.utils.book_new();
+  const worksheet = window.XLSX.utils.json_to_sheet(rows);
+  window.XLSX.utils.book_append_sheet(workbook, worksheet, "Vehicle Trips");
+  window.XLSX.writeFile(workbook, `vehicle-trips-${getLocalDateString()}.xlsx`);
+});
+
 transactionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const formData = new FormData(transactionForm);
@@ -539,23 +854,54 @@ transactionForm.addEventListener("submit", async (event) => {
     date: String(formData.get("date")),
   };
   const wasEditing = Boolean(editingTransactionId);
+  const isSolar = updatedFields.type === "Solar";
+  let kmAwal = null;
+  let kmAkhir = null;
+  let solarFuelPrice = null;
+
+  if (isSolar) {
+    kmAkhir = parseIdNumber(solarKmCurrentInput.value);
+    const previousOdometer = getPreviousSolarOdometer(editingTransactionId);
+    if (kmAkhir === null || (previousOdometer !== null && kmAkhir < previousOdometer)) {
+      showMessage(transactionMessage, "KM Saat Ini tidak boleh lebih rendah dari odometer Solar sebelumnya.", true);
+      return;
+    }
+    kmAwal = previousOdometer ?? kmAkhir;
+
+    const existing = transactions.find((item) => item.id === editingTransactionId);
+    solarFuelPrice = existing?.type === "Solar" && existing.hargaPerLiterSolar > 0
+      ? existing.hargaPerLiterSolar
+      : currentFuelPrice;
+    if (!(solarFuelPrice > 0)) {
+      showMessage(transactionMessage, "Harga Solar per Liter harus lebih besar dari 0.", true);
+      return;
+    }
+  }
+
   const remoteFields = {
     created_by: currentUser.id,
     description: updatedFields.description,
     type: updatedFields.type,
     amount: updatedFields.amount,
     transaction_date: updatedFields.date,
+    km_awal: isSolar ? kmAwal : null,
+    km_akhir: isSolar ? kmAkhir : null,
+    harga_per_liter_solar: isSolar ? solarFuelPrice : null,
+    solar_trip_required: isSolar,
   };
   const result = wasEditing
     ? await supabaseClient.from("transactions").update(remoteFields).eq("id", editingTransactionId).select("id").single()
     : await supabaseClient.from("transactions").insert(remoteFields).select("id").single();
   if (result.error) {
-    showMessage(transactionMessage, "Could not save this transaction to the shared ledger.", true);
+    showMessage(transactionMessage, getTransactionSaveErrorMessage(result.error), true);
     return;
   }
   await loadSharedTransactions();
+  await loadSharedVehicleTrips();
   resetTransactionEditor();
-  showMessage(transactionMessage, wasEditing ? "Transaction updated." : "Transaction added.");
+  showMessage(transactionMessage, isSolar
+    ? `Solar transaction and journey ${wasEditing ? "updated" : "saved"}.`
+    : wasEditing ? "Transaction updated." : "Transaction added.");
 });
 
 topupForm.addEventListener("submit", async (event) => {
@@ -593,5 +939,9 @@ filterSelect.addEventListener("change", renderHistory);
 exportButton.addEventListener("click", exportCsv);
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("en-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date());
 document.querySelector("#transaction-date").value = getLocalDateString();
+document.querySelector("#fuel-price-setting").value = formatIdInput(DEFAULT_FUEL_PRICE);
+solarPriceDisplay.textContent = `${formatCurrency(DEFAULT_FUEL_PRICE)} / L`;
+updateSolarTripFields();
 renderDashboard();
+renderVehicleDashboard();
 initializeSupabaseAuth();

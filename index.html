@@ -9,11 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=3">
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
-    <script src="script.js?v=6" defer></script>
+    <script src="script.js?v=15" defer></script>
   </head>
   <body>
     <section class="login-screen" aria-labelledby="login-title">
@@ -48,6 +49,8 @@
         <a class="nav-link is-active" href="#overview">Overview</a>
         <a class="nav-link" href="#transactions">Transactions</a>
         <a class="nav-link" href="#reports">Reports</a>
+        <a class="nav-link" href="#vehicle-tracking">Vehicle</a>
+        <a class="nav-link" href="#settings">Settings</a>
       </nav>
       <div class="account-actions">
         <div class="profile-chip" aria-label="Local account">
@@ -66,6 +69,18 @@
           <p class="page-subtitle">A clear picture of what comes in and what goes out.</p>
         </div>
         <div class="today-label"><span class="today-dot" aria-hidden="true"></span><span id="today-label"></span></div>
+      </section>
+
+      <section class="allocation-panel panel" aria-labelledby="allocation-title">
+        <div class="allocation-header">
+          <div>
+            <p class="eyebrow">ALL-TIME BREAKDOWN</p>
+            <h2 id="allocation-title">Transaction allocation</h2>
+            <p class="allocation-note">Each type shown as a share of total income.</p>
+          </div>
+          <div class="allocation-total"><span>Total income</span><strong id="allocation-total">Rp0</strong></div>
+        </div>
+        <div class="allocation-list" id="allocation-list" aria-label="Totals and percentage by transaction type"></div>
       </section>
 
       <section class="summary-grid" aria-label="Balance summary">
@@ -131,6 +146,24 @@
               <span>Date</span>
               <input id="transaction-date" name="date" type="date" required>
             </label>
+            <div class="solar-trip-fields" id="solar-trip-fields" hidden>
+              <p class="solar-link-note">This Solar transaction amount will also be recorded in Vehicle Trips.</p>
+              <div class="solar-odometer-fields">
+                <label class="field">
+                  <span>KM Saat Ini</span>
+                  <input class="id-number-mask" id="solar-km-current" name="km_saat_ini" type="text" inputmode="decimal" placeholder="79.250">
+                </label>
+                <div class="field current-fuel-price-field">
+                  <span>Harga Solar per Liter</span>
+                  <output id="solar-price-display">Rp6.800,00 / L</output>
+                </div>
+              </div>
+              <div class="journey-preview" aria-live="polite">
+                <div><span>Jarak Tempuh</span><strong id="journey-preview-distance">0 km</strong></div>
+                <div><span>Total Liter Solar</span><strong id="journey-preview-liters">0 L</strong></div>
+                <div><span>Konsumsi BBM</span><strong id="journey-preview-efficiency">0 km/L</strong></div>
+              </div>
+            </div>
             <div class="field-submit">
               <button class="button button-primary" id="transaction-submit" type="submit">Add transaction <span aria-hidden="true">→</span></button>
               <button class="button button-cancel" id="cancel-edit" type="button" hidden>Cancel edit</button>
@@ -196,6 +229,70 @@
           <div class="bar-row"><span>In</span><div class="bar-track"><span id="income-bar" class="bar-fill income-fill"></span></div></div>
           <div class="bar-row"><span>Out</span><div class="bar-track"><span id="expense-bar" class="bar-fill expense-fill"></span></div></div>
         </div>
+      </section>
+
+      <section class="vehicle-section" id="vehicle-tracking" aria-labelledby="vehicle-title">
+        <div class="vehicle-heading">
+          <div>
+            <p class="eyebrow">VEHICLE TRACKING</p>
+            <h2 id="vehicle-title">Fuel &amp; distance</h2>
+            <p class="vehicle-subtitle">Track mileage and fuel efficiency across trips.</p>
+          </div>
+          <button class="button button-export" id="export-trips-button" type="button"><span aria-hidden="true">↧</span> Export Excel</button>
+        </div>
+
+        <div class="vehicle-summary-grid" aria-label="Vehicle fuel summary">
+          <article class="vehicle-stat"><span>Total distance</span><strong id="trip-total-distance">0 km</strong></article>
+          <article class="vehicle-stat"><span>Total fuel spend</span><strong id="trip-total-spend">Rp0</strong></article>
+          <article class="vehicle-stat"><span>Total diesel</span><strong id="trip-total-liters">0 L</strong></article>
+          <article class="vehicle-stat"><span>Average efficiency</span><strong id="trip-average-efficiency">0 km/L</strong></article>
+        </div>
+
+        <div class="vehicle-history-layout">
+          <section class="panel journey-history" aria-labelledby="journey-history-title">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">VEHICLE HISTORY</p>
+                <h3 id="journey-history-title">Recent journeys <span class="transaction-count" id="journey-count">0</span></h3>
+              </div>
+            </div>
+            <div class="journey-table-shell">
+              <table class="journey-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col" class="align-right">KM Sebelumnya</th>
+                    <th scope="col" class="align-right">KM Saat Ini</th>
+                    <th scope="col" class="align-right">Jarak</th>
+                    <th scope="col" class="align-right">Amount Solar</th>
+                    <th scope="col" class="align-right">Harga/L</th>
+                    <th scope="col" class="align-right">Liter</th>
+                    <th scope="col" class="align-right">KM/L</th>
+                  </tr>
+                </thead>
+                <tbody id="journey-list"></tbody>
+              </table>
+              <div class="journey-empty" id="journey-empty">No journeys recorded yet.</div>
+            </div>
+          </section>
+        </div>
+        <p class="form-message" id="journey-message" aria-live="polite"></p>
+      </section>
+
+      <section class="panel settings-panel" id="settings" aria-labelledby="settings-title">
+        <div>
+          <p class="eyebrow">PREFERENCES</p>
+          <h2 id="settings-title">Settings</h2>
+          <p class="settings-description">Set the shared diesel price. New journeys use this price automatically.</p>
+        </div>
+        <form id="fuel-settings-form" class="fuel-settings-form">
+          <label class="field" for="fuel-price-setting">
+            <span>Harga Solar per Liter <small>IDR</small></span>
+            <div class="input-prefix"><span>Rp</span><input class="id-number-mask" id="fuel-price-setting" name="harga_per_liter" type="text" inputmode="decimal" placeholder="6.800" required></div>
+          </label>
+          <button class="button button-primary" type="submit">Save setting</button>
+        </form>
+        <p class="form-message" id="fuel-setting-message" aria-live="polite"></p>
       </section>
 
       <section class="history-section" id="transactions" aria-labelledby="history-title">
