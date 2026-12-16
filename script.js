@@ -1,4 +1,7 @@
 const STORAGE_KEY = "money-tracker.transactions.v1";
+const AUTH_USERNAME = "admin";
+const AUTH_PASSWORD = "121215";
+const AUTH_SESSION_KEY = "money-tracker.authenticated";
 const currencyFormatter = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
@@ -11,7 +14,47 @@ const transactionList = document.querySelector("#transaction-list");
 const filterSelect = document.querySelector("#transaction-filter");
 const emptyState = document.querySelector("#empty-state");
 const exportButton = document.querySelector("#export-button");
+const loginForm = document.querySelector("#login-form");
+const loginError = document.querySelector("#login-error");
 let transactions = loadTransactions();
+
+try {
+  document.body.classList.toggle("is-authenticated", sessionStorage.getItem(AUTH_SESSION_KEY) === "true");
+} catch {
+  document.body.classList.remove("is-authenticated");
+}
+
+loginForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const formData = new FormData(loginForm);
+  const username = String(formData.get("username")).trim();
+  const password = String(formData.get("password"));
+
+  if (username !== AUTH_USERNAME || password !== AUTH_PASSWORD) {
+    loginError.textContent = "Username or password is incorrect.";
+    return;
+  }
+
+  try {
+    sessionStorage.setItem(AUTH_SESSION_KEY, "true");
+  } catch {
+    // Keep the dashboard available for this page view if session storage is disabled.
+  }
+  document.body.classList.add("is-authenticated");
+  loginError.textContent = "";
+  loginForm.reset();
+});
+
+document.querySelector("#logout-button").addEventListener("click", () => {
+  try {
+    sessionStorage.removeItem(AUTH_SESSION_KEY);
+  } catch {
+    // The page still locks for this view if session storage is disabled.
+  }
+  document.body.classList.remove("is-authenticated");
+  loginError.textContent = "";
+  document.querySelector("#login-username").focus();
+});
 
 // Read saved records defensively so malformed browser data cannot break the dashboard.
 function loadTransactions() {

@@ -10,9 +10,32 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <script src="script.js" defer></script>
+    <script src="script.js?v=2" defer></script>
   </head>
   <body>
+    <section class="login-screen" aria-labelledby="login-title">
+      <div class="login-card">
+        <a class="brand login-brand" href="#" aria-label="Money Tracker">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span>money<span class="brand-light">tracker</span></span>
+        </a>
+        <p class="eyebrow">PRIVATE WALLET</p>
+        <h1 id="login-title">Welcome back</h1>
+        <p class="login-subtitle">Sign in to open your wallet.</p>
+        <form id="login-form" class="login-form" method="post" action="/">
+          <label class="login-field" for="login-username">Username
+            <input id="login-username" name="username" type="text" autocomplete="username" required>
+          </label>
+          <label class="login-field" for="login-password">Password
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <p class="login-error" id="login-error" aria-live="polite"></p>
+          <button class="button button-primary login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        </form>
+        <p class="login-security-note">This browser-only sign-in is a convenience lock, not secure account protection.</p>
+      </div>
+    </section>
+
     <header class="topbar">
       <a class="brand" href="#overview" aria-label="Money Tracker home">
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
@@ -23,9 +46,12 @@
         <a class="nav-link" href="#transactions">Transactions</a>
         <a class="nav-link" href="#reports">Reports</a>
       </nav>
-      <div class="profile-chip" aria-label="Local account">
-        <span class="profile-avatar" aria-hidden="true">M</span>
-        <span class="profile-label">My wallet</span>
+      <div class="account-actions">
+        <div class="profile-chip" aria-label="Local account">
+          <span class="profile-avatar" aria-hidden="true">M</span>
+          <span class="profile-label">My wallet</span>
+        </div>
+        <button class="button-signout" id="logout-button" type="button">Sign out</button>
       </div>
     </header>
 
@@ -33,7 +59,7 @@
       <section class="page-heading" aria-labelledby="page-title">
         <div>
           <p class="eyebrow">PERSONAL FINANCE</p>
-          <h1 id="page-title">Your money, in focus.</h1>
+          <h1 id="page-title">My Dec 2026 Trips</h1>
           <p class="page-subtitle">A clear picture of what comes in and what goes out.</p>
         </div>
         <div class="today-label"><span class="today-dot" aria-hidden="true"></span><span id="today-label"></span></div>

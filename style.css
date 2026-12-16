@@ -31,6 +31,24 @@ button, input, select { font: inherit; }
 button, select { cursor: pointer; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgb(40 116 165 / 34%); outline-offset: 2px; }
 
+.login-screen { min-height: 100svh; display: grid; place-items: center; padding: 24px; }
+.login-card { width: min(100%, 390px); padding: 32px; border: 1px solid #e4ebe7; border-radius: 8px; background: white; box-shadow: 0 16px 48px rgb(26 56 48 / 9%); animation: rise-in 420ms ease both; }
+.login-brand { margin-bottom: 34px; }
+.login-card .eyebrow { margin-bottom: 7px; }
+.login-card h1 { margin-bottom: 6px; font-size: 24px; }
+.login-subtitle { margin: 0; color: var(--muted); font-size: 12px; }
+.login-form { display: grid; gap: 14px; margin-top: 24px; }
+.login-field { display: grid; gap: 7px; color: #607076; font-size: 11px; font-weight: 700; }
+.login-field input { width: 100%; height: 42px; padding: 0 11px; border: 1px solid #e1e9e5; border-radius: 5px; background: #fbfcfb; color: #364950; font-size: 13px; }
+.login-error { min-height: 14px; margin: -5px 0; color: var(--red); font-size: 10px; }
+.login-submit { width: 100%; }
+.login-security-note { margin: 21px 0 0; color: #8a9698; font-size: 9px; line-height: 1.5; }
+body:not(.is-authenticated) .topbar, body:not(.is-authenticated) .page-shell { display: none; }
+body.is-authenticated .login-screen { display: none; }
+.account-actions { display: flex; align-items: center; gap: 14px; }
+.button-signout { padding: 7px 0; border: 0; background: transparent; color: #738188; font-size: 10px; font-weight: 700; }
+.button-signout:hover { color: var(--red); }
+
 .topbar {
   height: 72px;
   display: flex;
@@ -227,6 +245,8 @@ tbody tr:hover { background: #fbfcfb; }
   .nav-link { font-size: 9px; }
   .brand { gap: 7px; font-size: 13px; }
   .brand-mark { width: 25px; height: 25px; }
+  .account-actions { gap: 8px; }
+  .button-signout { font-size: 9px; }
   .page-shell { width: calc(100% - 28px); }
   .field { font-size: 9px; }
   .field input, .field select, .input-prefix { font-size: 10px; }
