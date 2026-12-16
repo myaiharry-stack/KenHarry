@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f3f6f4">
-    <meta name="description" content="A simple, private money tracker for your income and expenses.">
-    <title>Money Tracker</title>
+    <meta name="description" content="A private dashboard to track income, expenses, and vehicle trips.">
+    <title>Ken Harry</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -14,12 +14,12 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
-    <script src="script.js?v=15" defer></script>
+    <script src="script.js?v=17" defer></script>
   </head>
   <body>
     <section class="login-screen" aria-labelledby="login-title">
       <div class="login-card">
-        <a class="brand login-brand" href="#" aria-label="Money Tracker">
+        <a class="brand login-brand" href="#" aria-label="Ken Harry">
           <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
           <span>Ken<span class="brand-light"> Harry</span></span>
         </a>
@@ -41,7 +41,7 @@
     </section>
 
     <header class="topbar">
-      <a class="brand" href="#overview" aria-label="Money Tracker home">
+      <a class="brand" href="#overview" aria-label="Ken Harry home">
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
         <span>Ken<span class="brand-light"> Harry</span></span>
       </a>
@@ -66,7 +66,7 @@
         <div>
           <p class="eyebrow">PERSONAL FINANCE</p>
           <h1 id="page-title">My Dec 2026 Trips</h1>
-          <p class="page-subtitle">A clear picture of what comes in and what goes out.</p>
+          <p class="page-subtitle" id="page-subtitle">A clear picture of what comes in and what goes out.</p>
         </div>
         <div class="today-label"><span class="today-dot" aria-hidden="true"></span><span id="today-label"></span></div>
       </section>
@@ -290,9 +290,25 @@
             <span>Harga Solar per Liter <small>IDR</small></span>
             <div class="input-prefix"><span>Rp</span><input class="id-number-mask" id="fuel-price-setting" name="harga_per_liter" type="text" inputmode="decimal" placeholder="6.800" required></div>
           </label>
+          <label class="field" for="dashboard-title-setting">
+            <span>Dashboard title</span>
+            <input id="dashboard-title-setting" name="dashboard_title" type="text" maxlength="60" required>
+          </label>
+          <label class="field" for="dashboard-subtitle-setting">
+            <span>Dashboard subtitle</span>
+            <input id="dashboard-subtitle-setting" name="dashboard_subtitle" type="text" maxlength="120" required>
+          </label>
           <button class="button button-primary" type="submit">Save setting</button>
         </form>
         <p class="form-message" id="fuel-setting-message" aria-live="polite"></p>
+        <div class="reset-all-row">
+          <div>
+            <strong>Reset all shared transactions</strong>
+            <p>This permanently deletes money transactions and vehicle trips for every account. Settings stay saved.</p>
+          </div>
+          <button class="button button-danger" id="reset-all-button" type="button">Reset all data</button>
+        </div>
+        <p class="form-message" id="reset-all-message" aria-live="polite"></p>
       </section>
 
       <section class="history-section" id="transactions" aria-labelledby="history-title">
@@ -329,7 +345,7 @@
         <p class="privacy-note"><span aria-hidden="true">◈</span> Your transactions are saved privately in this browser.</p>
       </section>
 
-      <footer class="page-footer"><span>Money Tracker</span><span>Made for a clearer view of your money.</span></footer>
+      <footer class="page-footer"><span>Ken Harry</span><span>Made for a clearer view of your money.</span></footer>
     </main>
   </body>
 </html>

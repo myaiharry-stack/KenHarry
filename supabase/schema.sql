@@ -176,9 +176,15 @@ create trigger sync_solar_transaction_to_vehicle_trip
 create table if not exists public.vehicle_settings (
   id text primary key default 'default' check (id = 'default'),
   harga_per_liter numeric(12, 2) not null check (harga_per_liter > 0),
+  dashboard_title text not null default 'My Dec 2026 Trips',
+  dashboard_subtitle text not null default 'A clear picture of what comes in and what goes out.',
   updated_by uuid not null references auth.users(id),
   updated_at timestamptz not null default now()
 );
+
+alter table public.vehicle_settings
+  add column if not exists dashboard_title text not null default 'My Dec 2026 Trips',
+  add column if not exists dashboard_subtitle text not null default 'A clear picture of what comes in and what goes out.';
 
 alter table public.vehicle_settings enable row level security;
 grant select, insert, update on public.vehicle_settings to authenticated;
@@ -198,3 +204,29 @@ create policy "Signed-in users can update shared fuel price"
   on public.vehicle_settings for update to authenticated
   using (true)
   with check (updated_by = (select auth.uid()));
+
+create or replace function public.reset_shared_transactions(p_confirmation text)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  deleted_transactions integer;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_confirmation is distinct from 'RESET' then
+    raise exception 'Reset confirmation did not match';
+  end if;
+
+  delete from public.vehicle_trips;
+  delete from public.transactions;
+  get diagnostics deleted_transactions = row_count;
+  return deleted_transactions;
+end;
+$$;
+
+revoke all on function public.reset_shared_transactions(text) from public;
+grant execute on function public.reset_shared_transactions(text) to authenticated;

@@ -1,6 +1,8 @@
 const STORAGE_KEY = "money-tracker.transactions.v1";
 const VALID_TRANSACTION_TYPES = new Set(["income", "expense", "Solar", "Hotel", "Makan", "Toll"]);
 const DEFAULT_FUEL_PRICE = 6800;
+const DEFAULT_DASHBOARD_TITLE = "My Dec 2026 Trips";
+const DEFAULT_DASHBOARD_SUBTITLE = "A clear picture of what comes in and what goes out.";
 const ALLOCATION_TYPES = [
   { type: "income", label: "Income" },
   { type: "expense", label: "Expense" },
@@ -47,6 +49,8 @@ const scanReceiptButton = document.querySelector("#scan-receipt");
 let transactions = [];
 let vehicleTrips = [];
 let currentFuelPrice = DEFAULT_FUEL_PRICE;
+let currentDashboardTitle = DEFAULT_DASHBOARD_TITLE;
+let currentDashboardSubtitle = DEFAULT_DASHBOARD_SUBTITLE;
 let editingTransactionId = null;
 let currentUser = null;
 let loadedUserId = null;
@@ -123,9 +127,14 @@ async function applyAuthSession(session) {
     transactions = [];
     vehicleTrips = [];
     currentFuelPrice = DEFAULT_FUEL_PRICE;
+    currentDashboardTitle = DEFAULT_DASHBOARD_TITLE;
+    currentDashboardSubtitle = DEFAULT_DASHBOARD_SUBTITLE;
     document.body.classList.remove("is-authenticated");
+    applyDashboardCopy();
     solarPriceDisplay.textContent = `${formatCurrency(DEFAULT_FUEL_PRICE)} / L`;
     document.querySelector("#fuel-price-setting").value = formatIdInput(DEFAULT_FUEL_PRICE);
+    document.querySelector("#dashboard-title-setting").value = DEFAULT_DASHBOARD_TITLE;
+    document.querySelector("#dashboard-subtitle-setting").value = DEFAULT_DASHBOARD_SUBTITLE;
     loginForm.reset();
     renderDashboard();
     renderVehicleDashboard();
@@ -273,7 +282,7 @@ async function loadSharedVehicleTrips() {
 async function loadFuelSettings() {
   const { data, error } = await supabaseClient
     .from("vehicle_settings")
-    .select("harga_per_liter")
+    .select("harga_per_liter, dashboard_title, dashboard_subtitle")
     .eq("id", "default")
     .maybeSingle();
 
@@ -283,9 +292,19 @@ async function loadFuelSettings() {
   }
 
   currentFuelPrice = data ? Number(data.harga_per_liter) : DEFAULT_FUEL_PRICE;
+  currentDashboardTitle = data?.dashboard_title?.trim() || DEFAULT_DASHBOARD_TITLE;
+  currentDashboardSubtitle = data?.dashboard_subtitle?.trim() || DEFAULT_DASHBOARD_SUBTITLE;
   document.querySelector("#fuel-price-setting").value = formatIdInput(currentFuelPrice);
+  document.querySelector("#dashboard-title-setting").value = currentDashboardTitle;
+  document.querySelector("#dashboard-subtitle-setting").value = currentDashboardSubtitle;
+  applyDashboardCopy();
   solarPriceDisplay.textContent = `${formatCurrency(currentFuelPrice)} / L`;
   updateJourneyPreview();
+}
+
+function applyDashboardCopy() {
+  document.querySelector("#page-title").textContent = currentDashboardTitle;
+  document.querySelector("#page-subtitle").textContent = currentDashboardSubtitle;
 }
 
 function formatCurrency(amount) {
@@ -794,14 +813,22 @@ function exportCsv() {
 document.querySelector("#fuel-settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const price = parseIdNumber(document.querySelector("#fuel-price-setting").value);
+  const dashboardTitle = document.querySelector("#dashboard-title-setting").value.trim();
+  const dashboardSubtitle = document.querySelector("#dashboard-subtitle-setting").value.trim();
   if (price === null || price <= 0) {
     showMessage(document.querySelector("#fuel-setting-message"), "Fuel price must be greater than 0.", true);
+    return;
+  }
+  if (!dashboardTitle || !dashboardSubtitle) {
+    showMessage(document.querySelector("#fuel-setting-message"), "Dashboard title and subtitle cannot be empty.", true);
     return;
   }
 
   const { error } = await supabaseClient.from("vehicle_settings").upsert({
     id: "default",
     harga_per_liter: price,
+    dashboard_title: dashboardTitle,
+    dashboard_subtitle: dashboardSubtitle,
     updated_by: currentUser.id,
   });
   if (error) {
@@ -810,10 +837,46 @@ document.querySelector("#fuel-settings-form").addEventListener("submit", async (
   }
 
   currentFuelPrice = price;
+  currentDashboardTitle = dashboardTitle;
+  currentDashboardSubtitle = dashboardSubtitle;
+  applyDashboardCopy();
   solarPriceDisplay.textContent = `${formatCurrency(currentFuelPrice)} / L`;
   updateSolarTripFields();
   updateJourneyPreview();
   showMessage(document.querySelector("#fuel-setting-message"), "Shared fuel price saved.");
+});
+
+document.querySelector("#reset-all-button").addEventListener("click", async (event) => {
+  if (!window.confirm("This permanently deletes all shared money transactions and vehicle trips for every account. Settings will remain saved.")) return;
+  if (window.prompt('Type RESET to permanently clear the shared transaction history.') !== "RESET") {
+    showMessage(document.querySelector("#reset-all-message"), "Reset cancelled.");
+    return;
+  }
+
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Resetting...";
+  try {
+    const { error } = await supabaseClient.rpc("reset_shared_transactions", { p_confirmation: "RESET" });
+    if (error) {
+      showMessage(document.querySelector("#reset-all-message"), `Reset failed: ${error.message}`, true);
+      return;
+    }
+
+    transactions = [];
+    vehicleTrips = [];
+    loadedUserId = currentUser.id;
+    resetTransactionEditor();
+    topupForm.reset();
+    renderDashboard();
+    renderVehicleDashboard();
+    showMessage(document.querySelector("#reset-all-message"), "All shared transactions and trips were reset. Settings remain saved.");
+  } catch {
+    showMessage(document.querySelector("#reset-all-message"), "Could not reach Supabase. No reset was confirmed.", true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Reset all data";
+  }
 });
 
 document.querySelector("#export-trips-button").addEventListener("click", () => {
