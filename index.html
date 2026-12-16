@@ -10,7 +10,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <script src="script.js?v=2" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="supabase-config.js"></script>
+    <script src="script.js?v=6" defer></script>
   </head>
   <body>
     <section class="login-screen" aria-labelledby="login-title">
@@ -21,10 +24,10 @@
         </a>
         <p class="eyebrow">PRIVATE WALLET</p>
         <h1 id="login-title">Welcome back</h1>
-        <p class="login-subtitle">Sign in to open your wallet.</p>
+        <p class="login-subtitle">Sign in to open the shared wallet.</p>
         <form id="login-form" class="login-form" method="post" action="/">
-          <label class="login-field" for="login-username">Username
-            <input id="login-username" name="username" type="text" autocomplete="username" required>
+          <label class="login-field" for="login-email">Email
+            <input id="login-email" name="email" type="email" autocomplete="username" required>
           </label>
           <label class="login-field" for="login-password">Password
             <input id="login-password" name="password" type="password" autocomplete="current-password" required>
@@ -32,7 +35,7 @@
           <p class="login-error" id="login-error" aria-live="polite"></p>
           <button class="button button-primary login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
         </form>
-        <p class="login-security-note">This browser-only sign-in is a convenience lock, not secure account protection.</p>
+        <p class="login-security-note">Access is limited to accounts invited in Supabase. Transactions are shared; only their creator can edit or remove them.</p>
       </div>
     </section>
 
@@ -48,8 +51,8 @@
       </nav>
       <div class="account-actions">
         <div class="profile-chip" aria-label="Local account">
-          <span class="profile-avatar" aria-hidden="true">A</span>
-          <span class="profile-label">Admin</span>
+          <span class="profile-avatar" id="profile-avatar" aria-hidden="true">A</span>
+          <span class="profile-label" id="profile-label">Admin</span>
         </div>
         <button class="button-signout" id="logout-button" type="button">Sign out</button>
       </div>
@@ -100,7 +103,7 @@
           <div class="section-heading">
             <div>
               <p class="eyebrow">KEEP IT UP TO DATE</p>
-              <h2>Add a transaction</h2>
+              <h2 id="transaction-heading">Add a transaction</h2>
             </div>
             <span class="heading-mark" aria-hidden="true">+</span>
           </div>
@@ -122,14 +125,27 @@
             </label>
             <label class="field field-amount">
               <span>Amount <small>IDR</small></span>
-              <div class="input-prefix"><span>Rp</span><input id="amount" name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></div>
+              <div class="input-prefix"><span>Rp</span><input class="amount-mask" id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" required></div>
             </label>
             <label class="field field-date">
               <span>Date</span>
               <input id="transaction-date" name="date" type="date" required>
             </label>
-            <button class="button button-primary field-submit" type="submit">Add transaction <span aria-hidden="true">→</span></button>
+            <div class="field-submit">
+              <button class="button button-primary" id="transaction-submit" type="submit">Add transaction <span aria-hidden="true">→</span></button>
+              <button class="button button-cancel" id="cancel-edit" type="button" hidden>Cancel edit</button>
+            </div>
           </form>
+          <div class="receipt-tools">
+            <label class="receipt-file-label" for="receipt-image">
+              <span class="receipt-icon" aria-hidden="true">▧</span>
+              <span class="receipt-copy"><strong>Receipt photo</strong><small>Select a photo or take one with your camera</small></span>
+              <input class="visually-hidden" id="receipt-image" type="file" accept="image/*" capture="environment">
+            </label>
+            <button class="button button-scan" id="scan-receipt" type="button" disabled>Scan total <span aria-hidden="true">⌕</span></button>
+          </div>
+          <p class="receipt-file-name" id="receipt-file-name">No receipt selected</p>
+          <p class="receipt-status" id="receipt-status" aria-live="polite"></p>
           <p class="form-message" id="transaction-message" aria-live="polite"></p>
         </article>
 
@@ -145,7 +161,7 @@
           <form id="topup-form" class="topup-form">
             <label class="field">
               <span>Top-up amount <small>IDR</small></span>
-              <div class="input-prefix"><span>Rp</span><input id="topup-amount" name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></div>
+              <div class="input-prefix"><span>Rp</span><input class="amount-mask" id="topup-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" required></div>
             </label>
             <div class="quick-amounts" aria-label="Suggested amounts">
               <button type="button" class="quick-amount" data-amount="50000">50k</button>

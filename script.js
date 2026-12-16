@@ -1,15 +1,23 @@
 const STORAGE_KEY = "money-tracker.transactions.v1";
 const VALID_TRANSACTION_TYPES = new Set(["income", "expense", "Solar", "Hotel", "Makan", "Toll"]);
-const AUTH_USERNAME = "admin";
-const AUTH_PASSWORD = "121215";
-const AUTH_SESSION_KEY = "money-tracker.authenticated";
+const supabaseConfig = window.MONEY_TRACKER_SUPABASE_CONFIG;
+const supabaseClient = window.supabase?.createClient &&
+  supabaseConfig?.url &&
+  supabaseConfig.anonKey &&
+  !supabaseConfig.anonKey.includes("PASTE_")
+  ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.anonKey)
+  : null;
 const currencyFormatter = new Intl.NumberFormat("id-ID", {
   style: "currency",
   currency: "IDR",
-  maximumFractionDigits: 0,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
 });
 
 const transactionForm = document.querySelector("#transaction-form");
+const transactionHeading = document.querySelector("#transaction-heading");
+const transactionSubmit = document.querySelector("#transaction-submit");
+const cancelEditButton = document.querySelector("#cancel-edit");
 const topupForm = document.querySelector("#topup-form");
 const transactionList = document.querySelector("#transaction-list");
 const filterSelect = document.querySelector("#transaction-filter");
@@ -17,48 +25,111 @@ const emptyState = document.querySelector("#empty-state");
 const exportButton = document.querySelector("#export-button");
 const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
-let transactions = loadTransactions();
+const loginButton = loginForm.querySelector('button[type="submit"]');
+const transactionMessage = document.querySelector("#transaction-message");
+const receiptInput = document.querySelector("#receipt-image");
+const receiptFileName = document.querySelector("#receipt-file-name");
+const receiptStatus = document.querySelector("#receipt-status");
+const scanReceiptButton = document.querySelector("#scan-receipt");
+let transactions = [];
+let editingTransactionId = null;
+let currentUser = null;
+let loadedUserId = null;
 
-try {
-  document.body.classList.toggle("is-authenticated", sessionStorage.getItem(AUTH_SESSION_KEY) === "true");
-} catch {
-  document.body.classList.remove("is-authenticated");
-}
-
-loginForm.addEventListener("submit", (event) => {
+loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const formData = new FormData(loginForm);
-  const username = String(formData.get("username")).trim();
-  const password = String(formData.get("password"));
-
-  if (username !== AUTH_USERNAME || password !== AUTH_PASSWORD) {
-    loginError.textContent = "Username or password is incorrect.";
+  if (!supabaseClient) {
+    loginError.textContent = "Add the Supabase public key to supabase-config.js first.";
     return;
   }
 
+  const formData = new FormData(loginForm);
+  const email = String(formData.get("email")).trim();
+  const password = String(formData.get("password"));
+  loginButton.disabled = true;
+  loginButton.textContent = "Signing in...";
   try {
-    sessionStorage.setItem(AUTH_SESSION_KEY, "true");
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+    if (error) {
+      loginError.textContent = getAuthErrorMessage(error);
+      return;
+    }
+
+    loginError.textContent = "";
+    await applyAuthSession(data.session);
   } catch {
-    // Keep the dashboard available for this page view if session storage is disabled.
+    loginError.textContent = "Could not reach Supabase. Check your internet connection and try again.";
+  } finally {
+    loginButton.disabled = false;
+    loginButton.innerHTML = 'Sign in <span aria-hidden="true">→</span>';
   }
+});
+
+function getAuthErrorMessage(error) {
+  const message = String(error.message || "");
+  if (/email not confirmed/i.test(message)) {
+    return "Email belum dikonfirmasi. Minta pemilik proyek mengonfirmasinya di Authentication → Users.";
+  }
+  if (/invalid login credentials/i.test(message)) {
+    return "Email/password tidak cocok, atau akun belum dibuat di Authentication → Users.";
+  }
+  if (/network|fetch/i.test(message)) {
+    return "Tidak dapat menghubungi Supabase. Periksa koneksi internet dan Project URL.";
+  }
+  return `Login gagal${error.status ? ` (${error.status})` : ""}: ${message || "periksa konfigurasi dan akun Supabase."}`;
+}
+
+document.querySelector("#logout-button").addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  const { error } = await supabaseClient.auth.signOut();
+  if (error) {
+    showMessage(transactionMessage, "Could not sign out. Please try again.", true);
+  }
+});
+
+async function applyAuthSession(session) {
+  if (!session?.user) {
+    currentUser = null;
+    loadedUserId = null;
+    transactions = [];
+    document.body.classList.remove("is-authenticated");
+    loginForm.reset();
+    renderDashboard();
+    return;
+  }
+
+  currentUser = session.user;
+  const displayName = currentUser.user_metadata?.full_name || currentUser.email?.split("@")[0] || "Admin";
+  document.querySelector("#profile-label").textContent = displayName;
+  document.querySelector("#profile-avatar").textContent = displayName.charAt(0).toUpperCase();
   document.body.classList.add("is-authenticated");
-  loginError.textContent = "";
-  loginForm.reset();
-});
 
-document.querySelector("#logout-button").addEventListener("click", () => {
-  try {
-    sessionStorage.removeItem(AUTH_SESSION_KEY);
-  } catch {
-    // The page still locks for this view if session storage is disabled.
+  if (loadedUserId !== currentUser.id) {
+    loadedUserId = currentUser.id;
+    await loadSharedTransactions();
   }
-  document.body.classList.remove("is-authenticated");
-  loginError.textContent = "";
-  document.querySelector("#login-username").focus();
-});
+}
 
-// Read saved records defensively so malformed browser data cannot break the dashboard.
-function loadTransactions() {
+function initializeSupabaseAuth() {
+  if (!supabaseClient) {
+    loginError.textContent = "Add the Supabase public key to supabase-config.js first.";
+    return;
+  }
+
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    queueMicrotask(() => void applyAuthSession(session));
+  });
+  supabaseClient.auth.getSession().then(({ data, error }) => {
+    if (error) {
+      loginError.textContent = "Could not check your Supabase session. Reload the page to try again.";
+      return;
+    }
+    void applyAuthSession(data.session);
+  });
+}
+
+// Read the old browser ledger only for a one-time migration into an empty shared database.
+function getLegacyTransactions() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     if (!Array.isArray(saved)) return [];
@@ -68,8 +139,7 @@ function loadTransactions() {
       typeof item.id === "string" &&
       VALID_TRANSACTION_TYPES.has(item.type) &&
       typeof item.description === "string" &&
-      Number.isFinite(item.amount) &&
-      item.amount > 0 &&
+      parseAmount(item.amount) !== null &&
       typeof item.date === "string"
     );
   } catch {
@@ -77,24 +147,186 @@ function loadTransactions() {
   }
 }
 
-// Save the full ledger after each change and report storage failures without losing the current view.
-function saveTransactions(messageElement) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
-    return true;
-  } catch {
-    showMessage(messageElement, "Could not save changes in this browser.", true);
-    return false;
+async function loadSharedTransactions() {
+  showMessage(transactionMessage, "Loading shared transactions...");
+  const { data, error } = await supabaseClient
+    .from("transactions")
+    .select("id, created_by, description, type, amount, transaction_date, created_at")
+    .order("transaction_date", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    showMessage(transactionMessage, "Could not load shared data. Check the Supabase schema and access policies.", true);
+    return;
   }
+
+  let rows = data;
+  if (rows.length === 0) {
+    const legacyTransactions = getLegacyTransactions();
+    if (legacyTransactions.length > 0 && window.confirm(`Import ${legacyTransactions.length} transactions from this browser into the shared Supabase ledger?`)) {
+      const importedRows = legacyTransactions.map((item) => ({
+        created_by: currentUser.id,
+        description: item.description,
+        type: item.type,
+        amount: parseAmount(item.amount),
+        transaction_date: item.date,
+      }));
+      const { data: imported, error: importError } = await supabaseClient
+        .from("transactions")
+        .insert(importedRows)
+        .select("id, created_by, description, type, amount, transaction_date, created_at");
+
+      if (importError) {
+        showMessage(transactionMessage, "Could not import browser transactions. Check your Supabase permissions.", true);
+        return;
+      }
+      localStorage.removeItem(STORAGE_KEY);
+      rows = imported || [];
+    }
+  }
+
+  transactions = rows.map((item) => ({
+    id: item.id,
+    createdBy: item.created_by,
+    description: item.description,
+    type: item.type,
+    amount: Number(item.amount),
+    date: item.transaction_date,
+    createdAt: Date.parse(item.created_at),
+  }));
+  renderDashboard();
+  showMessage(transactionMessage, "Shared data is up to date.");
 }
 
 function formatCurrency(amount) {
   return currencyFormatter.format(amount).replace("IDR", "Rp");
 }
 
+function parseAmount(value) {
+  const amount = Number(String(value).replace(/,/g, "").trim());
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const cents = Math.round(amount * 100);
+  if (!Number.isSafeInteger(cents) || Math.abs(amount - cents / 100) > 1e-9) return null;
+  return cents / 100;
+}
+
+function formatAmountInputValue(value) {
+  const normalized = String(value).replace(/,/g, "").replace(/[^\d.]/g, "");
+  if (!normalized) return "";
+
+  const decimalIndex = normalized.indexOf(".");
+  const integerPart = decimalIndex < 0 ? normalized : normalized.slice(0, decimalIndex);
+  const fractionPart = decimalIndex < 0 ? "" : normalized.slice(decimalIndex + 1).replace(/\./g, "").slice(0, 2);
+  const groupedInteger = (integerPart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return decimalIndex < 0 ? groupedInteger : `${groupedInteger}.${fractionPart}`;
+}
+
+function applyAmountMask(input) {
+  const cursor = input.selectionStart ?? input.value.length;
+  const textBeforeCursor = input.value.slice(0, cursor);
+  const digitsBeforeCursor = (textBeforeCursor.match(/\d/g) || []).length;
+  const decimalBeforeCursor = textBeforeCursor.includes(".");
+  const formatted = formatAmountInputValue(input.value);
+  input.value = formatted;
+
+  let nextCursor = 0;
+  let countedDigits = 0;
+  while (nextCursor < formatted.length && countedDigits < digitsBeforeCursor) {
+    if (/\d/.test(formatted[nextCursor])) countedDigits += 1;
+    nextCursor += 1;
+  }
+  const decimalIndex = formatted.indexOf(".");
+  if (decimalBeforeCursor && decimalIndex >= 0) nextCursor = Math.max(nextCursor, decimalIndex + 1);
+  input.setSelectionRange(nextCursor, nextCursor);
+}
+
+document.querySelectorAll(".amount-mask").forEach((input) => {
+  input.addEventListener("input", () => applyAmountMask(input));
+});
+
+function parseReceiptAmount(value) {
+  const normalized = value.replace(/[\s]/g, "");
+  if (normalized.includes(",")) {
+    const [whole, fraction = ""] = normalized.split(",");
+    return parseAmount(`${whole.replace(/\./g, "")}.${fraction.slice(0, 2)}`);
+  }
+  return parseAmount(normalized.replace(/\./g, ""));
+}
+
 function isIncomeType(type) {
   return type === "income";
 }
+
+// Read the amount beside a total label, avoiding unrelated prices elsewhere on the receipt.
+function extractReceiptTotal(text) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const totalLabels = [
+    /\b(?:GRAND\s*TOTAL|TOTAL\s*(?:BAYAR|TAGIHAN|PEMBAYARAN|AMOUNT)|JUMLAH\s*(?:BAYAR|TOTAL)|AMOUNT\s*DUE|BALANCE\s*DUE|PAYABLE)\b/i,
+    /\bTOTAL\b/i,
+    /^JUMLAH\b/i,
+  ];
+
+  for (const labelPattern of totalLabels) {
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!labelPattern.test(lines[index])) continue;
+      const candidates = [lines[index], lines[index + 1] || ""];
+      for (const candidate of candidates) {
+        const amounts = [...candidate.matchAll(/\d[\d.,\s]*/g)];
+        if (amounts.length === 0) continue;
+        const amount = parseReceiptAmount(amounts.at(-1)[0]);
+        if (amount !== null) return amount;
+      }
+    }
+  }
+
+  return null;
+}
+
+function setReceiptStatus(message, isError = false) {
+  receiptStatus.textContent = message;
+  receiptStatus.classList.toggle("is-error", isError);
+}
+
+receiptInput.addEventListener("change", () => {
+  const file = receiptInput.files?.[0];
+  scanReceiptButton.disabled = !file;
+  receiptFileName.textContent = file ? file.name : "No receipt selected";
+  setReceiptStatus("");
+});
+
+scanReceiptButton.addEventListener("click", async () => {
+  const file = receiptInput.files?.[0];
+  if (!file) return;
+  if (!window.Tesseract) {
+    setReceiptStatus("Receipt scanner unavailable. Check your internet connection and reload.", true);
+    return;
+  }
+
+  scanReceiptButton.disabled = true;
+  setReceiptStatus("Reading receipt...");
+  try {
+    const result = await window.Tesseract.recognize(file, "eng+ind", {
+      logger: (progress) => {
+        if (progress.status === "recognizing text") {
+          setReceiptStatus(`Reading receipt... ${Math.round(progress.progress * 100)}%`);
+        }
+      },
+    });
+    const total = extractReceiptTotal(result.data.text);
+    if (total === null) {
+      setReceiptStatus("Could not find a labelled total. Enter the amount manually.", true);
+      return;
+    }
+
+    document.querySelector("#amount").value = formatAmountInputValue(total.toFixed(2));
+    setReceiptStatus(`Found ${formatCurrency(total)}. Check the amount before adding.`);
+  } catch {
+    setReceiptStatus("Could not read this photo. Try a clearer, well-lit image.", true);
+  } finally {
+    scanReceiptButton.disabled = false;
+  }
+});
 
 function getLocalDateString(date = new Date()) {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -200,24 +432,72 @@ function renderHistory() {
     balanceCell.textContent = formatCurrency(transaction.runningBalance);
 
     const actionCell = document.createElement("td");
+    const actionButtons = document.createElement("div");
+    actionButtons.className = "transaction-row-actions";
+    const editButton = document.createElement("button");
+    editButton.className = "edit-button";
+    editButton.type = "button";
+    editButton.textContent = "Edit";
+    editButton.setAttribute("aria-label", `Edit ${transaction.description}`);
+    editButton.disabled = transaction.createdBy !== currentUser?.id;
+    if (editButton.disabled) editButton.title = "Only the creator can edit this transaction";
+    editButton.addEventListener("click", () => editTransaction(transaction.id));
+
     const deleteButton = document.createElement("button");
     deleteButton.className = "delete-button";
     deleteButton.type = "button";
     deleteButton.textContent = "×";
     deleteButton.setAttribute("aria-label", `Delete ${transaction.description}`);
+    deleteButton.disabled = transaction.createdBy !== currentUser?.id;
+    if (deleteButton.disabled) deleteButton.title = "Only the creator can delete this transaction";
     deleteButton.addEventListener("click", () => deleteTransaction(transaction.id));
-    actionCell.append(deleteButton);
+    actionButtons.append(editButton, deleteButton);
+    actionCell.append(actionButtons);
 
     row.append(dateCell, descriptionCell, typeCell, amountCell, balanceCell, actionCell);
     transactionList.append(row);
   }
 }
 
-function deleteTransaction(id) {
+function editTransaction(id) {
   const transaction = transactions.find((item) => item.id === id);
-  if (!transaction || !window.confirm(`Delete “${transaction.description}” from your history?`)) return;
-  transactions = transactions.filter((item) => item.id !== id);
-  if (saveTransactions(document.querySelector("#transaction-message"))) renderDashboard();
+  if (!transaction || transaction.createdBy !== currentUser?.id) return;
+
+  editingTransactionId = id;
+  transactionForm.elements.type.value = transaction.type;
+  transactionForm.elements.description.value = transaction.description;
+  transactionForm.elements.amount.value = formatAmountInputValue(transaction.amount.toFixed(2));
+  transactionForm.elements.date.value = transaction.date;
+  transactionHeading.textContent = "Edit transaction";
+  transactionSubmit.innerHTML = 'Save changes <span aria-hidden="true">→</span>';
+  cancelEditButton.hidden = false;
+  transactionForm.scrollIntoView({ behavior: "smooth", block: "center" });
+  transactionForm.elements.description.focus();
+}
+
+function resetTransactionEditor() {
+  editingTransactionId = null;
+  transactionForm.reset();
+  transactionHeading.textContent = "Add a transaction";
+  transactionSubmit.innerHTML = 'Add transaction <span aria-hidden="true">→</span>';
+  cancelEditButton.hidden = true;
+  document.querySelector("#transaction-date").value = getLocalDateString();
+  showMessage(document.querySelector("#transaction-message"), "");
+}
+
+cancelEditButton.addEventListener("click", resetTransactionEditor);
+
+async function deleteTransaction(id) {
+  const transaction = transactions.find((item) => item.id === id);
+  if (!transaction || transaction.createdBy !== currentUser?.id || !window.confirm(`Delete “${transaction.description}” from your history?`)) return;
+
+  const { error } = await supabaseClient.from("transactions").delete().eq("id", id);
+  if (error) {
+    showMessage(transactionMessage, "Could not delete the shared transaction.", true);
+    return;
+  }
+  if (editingTransactionId === id) resetTransactionEditor();
+  await loadSharedTransactions();
 }
 
 // Turn every ledger entry into a correctly escaped CSV cell for spreadsheet imports.
@@ -243,41 +523,68 @@ function exportCsv() {
   URL.revokeObjectURL(url);
 }
 
-transactionForm.addEventListener("submit", (event) => {
+transactionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const formData = new FormData(transactionForm);
-  const amount = Number(formData.get("amount"));
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    showMessage(document.querySelector("#transaction-message"), "Enter a whole amount greater than zero.", true);
+  const amount = parseAmount(formData.get("amount"));
+  if (amount === null) {
+    showMessage(document.querySelector("#transaction-message"), "Enter an amount greater than zero with up to two decimals.", true);
     return;
   }
 
-  transactions.push(createTransaction(formData.get("type"), formData.get("description"), amount, formData.get("date")));
-  const saved = saveTransactions(document.querySelector("#transaction-message"));
-  renderDashboard();
-  if (saved) showMessage(document.querySelector("#transaction-message"), "Transaction added.");
-  transactionForm.reset();
-  document.querySelector("#transaction-date").value = getLocalDateString();
+  const updatedFields = {
+    type: String(formData.get("type")),
+    description: String(formData.get("description")).trim(),
+    amount,
+    date: String(formData.get("date")),
+  };
+  const wasEditing = Boolean(editingTransactionId);
+  const remoteFields = {
+    created_by: currentUser.id,
+    description: updatedFields.description,
+    type: updatedFields.type,
+    amount: updatedFields.amount,
+    transaction_date: updatedFields.date,
+  };
+  const result = wasEditing
+    ? await supabaseClient.from("transactions").update(remoteFields).eq("id", editingTransactionId).select("id").single()
+    : await supabaseClient.from("transactions").insert(remoteFields).select("id").single();
+  if (result.error) {
+    showMessage(transactionMessage, "Could not save this transaction to the shared ledger.", true);
+    return;
+  }
+  await loadSharedTransactions();
+  resetTransactionEditor();
+  showMessage(transactionMessage, wasEditing ? "Transaction updated." : "Transaction added.");
 });
 
-topupForm.addEventListener("submit", (event) => {
+topupForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const amount = Number(new FormData(topupForm).get("amount"));
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    showMessage(document.querySelector("#topup-message"), "Enter a whole amount greater than zero.", true);
+  const amount = parseAmount(new FormData(topupForm).get("amount"));
+  if (amount === null) {
+    showMessage(document.querySelector("#topup-message"), "Enter an amount greater than zero with up to two decimals.", true);
     return;
   }
 
-  transactions.push(createTransaction("income", "Top up", amount, getLocalDateString()));
-  const saved = saveTransactions(document.querySelector("#topup-message"));
-  renderDashboard();
-  if (saved) showMessage(document.querySelector("#topup-message"), `${formatCurrency(amount)} added to your balance.`);
+  const { error } = await supabaseClient.from("transactions").insert({
+    created_by: currentUser.id,
+    description: "Top up",
+    type: "income",
+    amount,
+    transaction_date: getLocalDateString(),
+  });
+  if (error) {
+    showMessage(document.querySelector("#topup-message"), "Could not save the top-up to the shared ledger.", true);
+    return;
+  }
+  await loadSharedTransactions();
+  showMessage(document.querySelector("#topup-message"), `${formatCurrency(amount)} added to the shared balance.`);
   topupForm.reset();
 });
 
 document.querySelectorAll(".quick-amount").forEach((button) => {
   button.addEventListener("click", () => {
-    document.querySelector("#topup-amount").value = button.dataset.amount;
+    document.querySelector("#topup-amount").value = formatAmountInputValue(button.dataset.amount);
     document.querySelector("#topup-amount").focus();
   });
 });
@@ -287,3 +594,4 @@ exportButton.addEventListener("click", exportCsv);
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("en-ID", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date());
 document.querySelector("#transaction-date").value = getLocalDateString();
 renderDashboard();
+initializeSupabaseAuth();
